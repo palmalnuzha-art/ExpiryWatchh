@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="theme-color" content="#0f172a"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="ExpiryWatch"/>
+<meta name="application-name" content="ExpiryWatch"/>
+<meta name="description" content="Track product expiry dates with photo evidence and daily alerts"/>
+<link rel="manifest" id="pwaManifest"/>
+<title>ExpiryWatch</title>
+<script>
+// ── INJECT PWA MANIFEST INLINE (works without a server file) ──
+const manifest = {
+  name: "ExpiryWatch - Expiry Monitor",
+  short_name: "ExpiryWatch",
+  description: "Track product expiry dates with photo evidence and alerts",
+  start_url: "./",
+  display: "standalone",
+  background_color: "#0f172a",
+  theme_color: "#f59e0b",
+  orientation: "portrait",
+  icons: [
+    { src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='32' fill='%23f59e0b'/%3E%3Ctext y='130' x='28' font-size='120'%3E%F0%9F%93%A6%3C/text%3E%3C/svg%3E", sizes: "192x192", type: "image/svg+xml" },
+    { src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='80' fill='%23f59e0b'/%3E%3Ctext y='360' x='60' font-size='320'%3E%F0%9F%93%A6%3C/text%3E%3C/svg%3E", sizes: "512x512", type: "image/svg+xml" }
+  ]
+};
+const blob = new Blob([JSON.stringify(manifest)], {type:'application/json'});
+const url  = URL.createObjectURL(blob);
+document.getElementById('pwaManifest').setAttribute('href', url);
+
+// ── INLINE SERVICE WORKER (enables installability) ──
+if ('serviceWorker' in navigator) {
+  const swCode = `
+    const CACHE = 'expirywatch-v1';
+    self.addEventListener('install', e => {
+      self.skipWaiting();
+    });
+    self.addEventListener('activate', e => {
+      e.waitUntil(clients.claim());
+    });
+    self.addEventListener('fetch', e => {
+      e.respondWith(
+        caches.match(e.request).then(r => r || fetch(e.request).catch(() =>
+          new Response('<h1>Offline</h1>', {headers:{'Content-Type':'text/html'}})
+        ))
+      );
+    });
+  `;
+  const swBlob = new Blob([swCode], {type:'application/javascript'});
+  const swUrl  = URL.createObjectURL(swBlob);
+  navigator.serviceWorker.register(swUrl).catch(()=>{});
+}
+</script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
+  :root {
+    --bg:#0f172a;--surface:#1e293b;--card:#263348;--border:#334155;
+    --accent:#f59e0b;--accent2:#ef4444;--green:#22c55e;--blue:#3b82f6;
+    --text:#f1f5f9;--muted:#94a3b8;--radius:14px;
+    --font-h:'Space Grotesk',sans-serif;--font-b:'Inter',sans-serif;
+  }
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-b);min-height:100vh;padding-bottom:90px;}
+
+  /* HEADER */
+  .app-header{background:linear-gradient(135deg,#1e293b,#0f172a);border-bottom:1px solid var(--border);padding:16px 20px 12px;position:sticky;top:0;z-index:100;}
+  .header-top{display:flex;align-items:center;justify-content:space-between;}
+  .app-logo{display:flex;align-items:center;gap:10px;}
+  .logo-icon{width:40px;height:40px;background:var(--accent);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:22px;}
+  .app-name{font-family:var(--font-h);font-size:20px;font-weight:700;}
+  .app-sub{font-size:11px;color:var(--muted);}
+  .store-badge{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:5px 10px;font-size:12px;color:var(--muted);cursor:pointer;transition:border-color .2s;text-align:right;}
+  .store-badge:hover{border-color:var(--accent);}
+  .store-name-display{font-weight:700;color:var(--text);font-size:13px;}
+
+  /* STATS */
+  .stats-bar{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:14px 20px;}
+  .stat-card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:12px 14px;text-align:center;}
+  .stat-card.danger{border-color:var(--accent2);}
+  .stat-card.warning{border-color:var(--accent);}
+  .stat-card.safe{border-color:var(--green);}
+  .stat-num{font-family:var(--font-h);font-size:28px;font-weight:700;line-height:1;}
+  .stat-card.danger .stat-num{color:var(--accent2);}
+  .stat-card.warning .stat-num{color:var(--accent);}
+  .stat-card.safe .stat-num{color:var(--green);}
+  .stat-label{font-size:10px;color:var(--muted);margin-top:4px;text-transform:uppercase;letter-spacing:.5px;}
+
+  /* ALERT BANNER */
+  .alert-banner{margin:0 20px 14px;background:linear-gradient(135deg,#7f1d1d,#991b1b);border:1px solid #ef4444;border-radius:var(--radius);padding:14px 16px;display:none;}
+  .alert-banner.show{display:block;}
+  .alert-banner-title{font-family:var(--font-h);font-size:14px;font-weight:700;color:#fca5a5;margin-bottom:6px;}
+  .alert-banner ul{list-style:none;font-size:12px;color:#fecaca;}
+  .alert-banner ul li{padding:2px 0;}
+  .alert-banner ul li::before{content:'⚠ ';}
+
+  /* TABS */
+  .tabs{display:flex;gap:6px;padding:0 20px 14px;overflow-x:auto;}
+  .tab-btn{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 14px;font-size:13px;font-weight:500;color:var(--muted);cursor:pointer;white-space:nowrap;transition:all .2s;font-family:var(--font-b);}
+  .tab-btn.active{background:var(--accent);border-color:var(--accent);color:#000;font-weight:700;}
+
+  /* SECTION */
+  .section{padding:0 20px;display:none;}
+  .section.active{display:block;}
+
+  /* FORM */
+  .form-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;margin-bottom:20px;}
+  .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+  .form-group{display:flex;flex-direction:column;gap:6px;}
+  .form-group.full{grid-column:1/-1;}
+  label{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;}
+  input[type="text"],input[type="number"],input[type="date"],input[type="time"]{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:11px 14px;color:var(--text);font-size:14px;font-family:var(--font-b);outline:none;transition:border-color .2s;width:100%;}
+  input:focus{border-color:var(--accent);}
+  input[type="date"]::-webkit-calendar-picker-indicator,input[type="time"]::-webkit-calendar-picker-indicator{filter:invert(.5);cursor:pointer;}
+
+  /* PHOTO */
+  .photo-upload-area{background:var(--card);border:2px dashed var(--border);border-radius:12px;padding:20px;text-align:center;cursor:pointer;transition:border-color .2s,background .2s;position:relative;overflow:hidden;}
+  .photo-upload-area:hover{border-color:var(--accent);background:#1a2740;}
+  .photo-upload-area input[type="file"]{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%;}
+  .photo-icon{font-size:32px;margin-bottom:8px;}
+  .photo-label{font-size:13px;color:var(--muted);}
+  .photo-preview{display:none;margin-top:12px;border-radius:10px;overflow:hidden;max-height:180px;}
+  .photo-preview img{width:100%;object-fit:cover;max-height:180px;}
+
+  /* BUTTONS */
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:13px 24px;border-radius:12px;border:none;font-size:14px;font-weight:700;font-family:var(--font-b);cursor:pointer;transition:opacity .2s,transform .1s;width:100%;margin-top:16px;}
+  .btn:active{transform:scale(.98);}
+  .btn-primary{background:var(--accent);color:#000;}
+  .btn-blue{background:var(--blue);color:#fff;}
+  .btn-danger{background:var(--accent2);color:#fff;}
+  .btn-ghost{background:var(--card);border:1px solid var(--border);color:var(--text);}
+
+  /* PRODUCT CARDS */
+  .product-list{display:flex;flex-direction:column;gap:12px;}
+  .product-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;}
+  .product-card.expired{border-left:4px solid var(--accent2);}
+  .product-card.warning-10{border-left:4px solid var(--accent);}
+  .product-card.safe{border-left:4px solid var(--green);}
+  .product-card-header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 10px;}
+  .product-name{font-family:var(--font-h);font-size:15px;font-weight:700;}
+  .status-badge{padding:4px 10px;border-radius:20px;font-size:11px;font-weight:700;}
+  .badge-expired{background:#7f1d1d;color:#fca5a5;}
+  .badge-warning{background:#78350f;color:#fde68a;}
+  .badge-safe{background:#14532d;color:#86efac;}
+  .product-card-body{padding:0 16px 14px;}
+  .product-meta{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px;}
+  .meta-item{font-size:12px;}
+  .meta-key{color:var(--muted);margin-bottom:2px;}
+  .meta-val{font-weight:600;}
+  .product-card-footer{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:var(--card);border-top:1px solid var(--border);}
+  .view-photo-btn{background:none;border:1px solid var(--border);border-radius:8px;padding:5px 10px;color:var(--muted);font-size:12px;cursor:pointer;transition:all .2s;font-family:var(--font-b);}
+  .view-photo-btn:hover{border-color:var(--accent);color:var(--accent);}
+  .delete-btn{background:none;border:none;color:var(--accent2);font-size:18px;cursor:pointer;padding:4px 8px;border-radius:6px;}
+  .delete-btn:hover{background:#7f1d1d33;}
+
+  /* EMPTY */
+  .empty-state{text-align:center;padding:50px 20px;color:var(--muted);}
+  .empty-icon{font-size:52px;margin-bottom:14px;}
+  .empty-title{font-family:var(--font-h);font-size:18px;font-weight:700;margin-bottom:8px;color:var(--text);}
+
+  /* MODAL */
+  .modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:200;display:none;align-items:center;justify-content:center;padding:20px;}
+  .modal-overlay.show{display:flex;}
+  .modal-box{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:24px;width:100%;max-width:400px;max-height:85vh;overflow-y:auto;}
+  .modal-title{font-family:var(--font-h);font-size:18px;font-weight:700;margin-bottom:16px;}
+  .modal-photo{width:100%;border-radius:10px;margin-bottom:16px;}
+  .modal-close{width:100%;padding:12px;background:var(--card);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:14px;cursor:pointer;font-family:var(--font-b);}
+
+  /* SETTINGS */
+  .settings-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;margin-bottom:14px;}
+  .settings-title{font-family:var(--font-h);font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:14px;}
+
+  /* REMINDER SECTION */
+  .reminder-box{background:linear-gradient(135deg,#1e3a5f,#1e293b);border:1px solid var(--blue);border-radius:var(--radius);padding:20px;margin-bottom:14px;}
+  .reminder-title{font-family:var(--font-h);font-size:16px;font-weight:700;color:#93c5fd;margin-bottom:6px;display:flex;align-items:center;gap:8px;}
+  .reminder-sub{font-size:12px;color:#7dd3fc;margin-bottom:16px;line-height:1.6;}
+  .time-display{background:var(--card);border:1px solid var(--blue);border-radius:12px;padding:16px;text-align:center;margin-bottom:14px;}
+  .time-big{font-family:var(--font-h);font-size:42px;font-weight:700;color:var(--accent);letter-spacing:2px;}
+  .time-label{font-size:12px;color:var(--muted);margin-top:4px;}
+  .steps-list{list-style:none;counter-reset:steps;}
+  .steps-list li{counter-increment:steps;padding:10px 0 10px 44px;position:relative;border-bottom:1px solid var(--border);font-size:13px;line-height:1.5;color:var(--text);}
+  .steps-list li:last-child{border-bottom:none;}
+  .steps-list li::before{content:counter(steps);position:absolute;left:0;top:8px;width:28px;height:28px;background:var(--blue);color:#fff;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;}
+  .steps-list li strong{color:var(--accent);}
+
+  /* NOTIF STATUS */
+  .notif-status{display:flex;align-items:center;gap:10px;padding:12px 14px;background:var(--card);border-radius:10px;margin-bottom:12px;font-size:13px;}
+  .notif-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0;}
+  .dot-green{background:var(--green);box-shadow:0 0 8px var(--green);}
+  .dot-red{background:var(--accent2);}
+  .dot-yellow{background:var(--accent);}
+
+  /* TOAST */
+  .toast{position:fixed;bottom:100px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--green);color:#000;padding:12px 20px;border-radius:50px;font-size:13px;font-weight:700;opacity:0;transition:all .3s;z-index:300;white-space:nowrap;}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+  .toast.error{background:var(--accent2);color:#fff;}
+
+  /* BOTTOM NAV */
+  .bottom-nav{position:fixed;bottom:0;left:0;right:0;background:var(--surface);border-top:1px solid var(--border);display:flex;z-index:100;}
+  .nav-item{flex:1;display:flex;flex-direction:column;align-items:center;padding:10px 0 12px;cursor:pointer;color:var(--muted);font-size:10px;font-weight:600;letter-spacing:.3px;transition:color .2s;border:none;background:none;font-family:var(--font-b);}
+  .nav-icon{font-size:22px;margin-bottom:3px;}
+  .nav-item.active{color:var(--accent);}
+
+  /* FILTER */
+  .filter-bar{display:flex;gap:8px;margin-bottom:14px;overflow-x:auto;padding-bottom:4px;}
+  .filter-chip{background:var(--card);border:1px solid var(--border);border-radius:20px;padding:6px 14px;font-size:12px;font-weight:600;color:var(--muted);cursor:pointer;white-space:nowrap;transition:all .2s;font-family:var(--font-b);}
+  .filter-chip.active{background:var(--accent);border-color:var(--accent);color:#000;}
+  .search-box{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:11px 16px;color:var(--text);font-size:14px;font-family:var(--font-b);outline:none;width:100%;margin-bottom:14px;transition:border-color .2s;}
+  .search-box:focus{border-color:var(--accent);}
+
+  /* ALARM ACTIVE CARD */
+  .alarm-active{background:linear-gradient(135deg,#14532d,#166534);border:1px solid var(--green);border-radius:12px;padding:14px 16px;display:flex;align-items:center;gap:12px;margin-bottom:14px;}
+  .alarm-active-icon{font-size:28px;}
+  .alarm-active-text{flex:1;}
+  .alarm-active-title{font-weight:700;font-size:14px;color:#86efac;}
+  .alarm-active-sub{font-size:12px;color:#4ade80;margin-top:2px;}
+  .alarm-cancel-btn{background:none;border:1px solid #4ade80;border-radius:8px;padding:6px 12px;color:#86efac;font-size:12px;cursor:pointer;font-family:var(--font-b);}
+
+  /* INSTALL BANNER */
+  .install-banner{position:fixed;bottom:80px;left:12px;right:12px;background:linear-gradient(135deg,#1e3a1e,#14532d);border:1.5px solid var(--green);border-radius:16px;padding:16px 18px;z-index:500;display:none;box-shadow:0 8px 32px rgba(0,0,0,.5);animation:slideUp .35s ease;}
+  .install-banner.show{display:flex;align-items:center;gap:14px;}
+  @keyframes slideUp{from{transform:translateY(30px);opacity:0;}to{transform:translateY(0);opacity:1;}}
+  .install-icon{font-size:36px;flex-shrink:0;}
+  .install-text{flex:1;}
+  .install-title{font-family:var(--font-h);font-size:14px;font-weight:700;color:#86efac;}
+  .install-sub{font-size:11px;color:#4ade80;margin-top:3px;line-height:1.4;}
+  .install-actions{display:flex;flex-direction:column;gap:6px;flex-shrink:0;}
+  .install-btn{background:var(--green);color:#000;border:none;border-radius:8px;padding:8px 14px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--font-b);white-space:nowrap;}
+  .install-dismiss{background:none;border:1px solid #4ade8066;border-radius:8px;padding:6px 10px;font-size:11px;color:#4ade80;cursor:pointer;font-family:var(--font-b);text-align:center;}
+
+  /* MANUAL INSTALL GUIDE MODAL */
+  .guide-modal{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:600;display:none;align-items:flex-end;justify-content:center;}
+  .guide-modal.show{display:flex;}
+  .guide-sheet{background:var(--surface);border:1px solid var(--border);border-radius:20px 20px 0 0;padding:24px 20px 36px;width:100%;max-width:480px;max-height:85vh;overflow-y:auto;}
+  .guide-handle{width:40px;height:4px;background:var(--border);border-radius:2px;margin:0 auto 20px;}
+  .guide-close{float:right;background:var(--card);border:none;border-radius:8px;padding:6px 12px;color:var(--muted);cursor:pointer;font-family:var(--font-b);font-size:13px;}
+  .guide-step{display:flex;gap:14px;padding:12px 0;border-bottom:1px solid var(--border);}
+  .guide-step:last-child{border-bottom:none;}
+  .guide-step-num{width:32px;height:32px;background:var(--accent);color:#000;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex-shrink:0;}
+  .guide-step-text{flex:1;font-size:13px;line-height:1.6;padding-top:4px;}
+  .guide-step-text strong{color:var(--accent);}
+  .arrow-indicator{display:inline-block;background:var(--accent);color:#000;border-radius:6px;padding:2px 8px;font-weight:700;font-size:12px;}
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<div class="app-header">
+  <div class="header-top">
+    <div class="app-logo">
+      <div class="logo-icon">📦</div>
+      <div>
+        <div class="app-name">ExpiryWatch</div>
+        <div class="app-sub">Expiry Date Monitor</div>
+      </div>
+    </div>
+    <div class="store-badge" onclick="switchTab('settings')">
+      <div id="headerStoreName" class="store-name-display">Set Store ▸</div>
+      <div id="headerStoreCode" style="font-size:10px;color:var(--muted);"></div>
+    </div>
+  </div>
+</div>
+
+<!-- STATS -->
+<div class="stats-bar">
+  <div class="stat-card danger"><div class="stat-num" id="statExpired">0</div><div class="stat-label">Expired</div></div>
+  <div class="stat-card warning"><div class="stat-num" id="statWarning">0</div><div class="stat-label">≤10 Days</div></div>
+  <div class="stat-card safe"><div class="stat-num" id="statSafe">0</div><div class="stat-label">Safe</div></div>
+</div>
+
+<!-- ALERT BANNER -->
+<div class="alert-banner" id="alertBanner">
+  <div class="alert-banner-title">🔔 Expiry Alert — Action Required</div>
+  <ul id="alertList"></ul>
+</div>
+
+<!-- TABS -->
+<div class="tabs">
+  <button class="tab-btn active" onclick="switchTab('products')">📋 Products</button>
+  <button class="tab-btn" onclick="switchTab('add')">➕ Add Item</button>
+  <button class="tab-btn" onclick="switchTab('reminder')">⏰ Reminder</button>
+  <button class="tab-btn" onclick="switchTab('settings')">⚙️ Settings</button>
+</div>
+
+<!-- ══════ PRODUCTS TAB ══════ -->
+<div class="section active" id="tab-products">
+  <input class="search-box" type="text" id="searchInput" placeholder="🔍  Search products..." oninput="renderProducts()"/>
+  <div class="filter-bar">
+    <button class="filter-chip active" onclick="setFilter(this,'all')">All</button>
+    <button class="filter-chip" onclick="setFilter(this,'expired')">⛔ Expired</button>
+    <button class="filter-chip" onclick="setFilter(this,'warning')">⚠️ Near Expiry</button>
+    <button class="filter-chip" onclick="setFilter(this,'safe')">✅ Safe</button>
+  </div>
+  <div class="product-list" id="productList">
+    <div class="empty-state">
+      <div class="empty-icon">📦</div>
+      <div class="empty-title">No products yet</div>
+      <div class="empty-sub">Tap "Add Item" to start tracking</div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════ ADD TAB ══════ -->
+<div class="section" id="tab-add">
+  <div class="form-card">
+    <div class="form-grid">
+      <div class="form-group full">
+        <label>Product Name *</label>
+        <input type="text" id="fName" placeholder="e.g. Chocolate Milk 1L"/>
+      </div>
+      <div class="form-group">
+        <label>Quantity *</label>
+        <input type="number" id="fQty" placeholder="0" min="1"/>
+      </div>
+      <div class="form-group">
+        <label>Expiry Date *</label>
+        <input type="date" id="fExpiry"/>
+      </div>
+      <div class="form-group full">
+        <label>Barcode / SKU</label>
+        <input type="text" id="fSku" placeholder="Optional"/>
+      </div>
+      <div class="form-group full">
+        <label>Location / Notes</label>
+        <input type="text" id="fNotes" placeholder="e.g. Shelf 3, Row B"/>
+      </div>
+      <div class="form-group full">
+        <label>📷 Photo Evidence</label>
+        <div class="photo-upload-area" id="photoArea">
+          <input type="file" id="fPhoto" accept="image/*" capture="environment" onchange="previewPhoto(this)"/>
+          <div class="photo-icon">📷</div>
+          <div class="photo-label">Tap to take photo of expiry date<br/><span style="font-size:11px;opacity:.6;">Evidence of correct expiry date</span></div>
+          <div class="photo-preview" id="photoPreview"><img id="photoImg" src="" alt=""/></div>
+        </div>
+      </div>
+    </div>
+    <button class="btn btn-primary" onclick="addProduct()">✅ Save Product</button>
+  </div>
+</div>
+
+<!-- ══════ REMINDER TAB ══════ -->
+<div class="section" id="tab-reminder">
+
+  <!-- Active alarm indicator -->
+  <div class="alarm-active" id="alarmActiveCard" style="display:none;">
+    <div class="alarm-active-icon">🔔</div>
+    <div class="alarm-active-text">
+      <div class="alarm-active-title">Daily Reminder Set</div>
+      <div class="alarm-active-sub" id="alarmActiveTime">Every day at 9:00 AM</div>
+    </div>
+    <button class="alarm-cancel-btn" onclick="cancelReminder()">Cancel</button>
+  </div>
+
+  <div class="reminder-box">
+    <div class="reminder-title">⏰ Daily Check Reminder</div>
+    <div class="reminder-sub">
+      Set a daily time to remind yourself to open ExpiryWatch and check your products. The app will show you all expiring items the moment you open it.
+    </div>
+
+    <div class="time-display">
+      <div class="time-big" id="reminderTimeDisplay">09:00 AM</div>
+      <div class="time-label">Your daily reminder time</div>
+    </div>
+
+    <div class="form-group" style="margin-bottom:14px;">
+      <label>Choose Reminder Time</label>
+      <input type="time" id="reminderTimeInput" value="09:00" oninput="updateTimeDisplay()"/>
+    </div>
+
+    <button class="btn btn-blue" onclick="setReminder()" style="margin-top:0;">⏰ Set Daily Reminder</button>
+  </div>
+
+  <!-- Step by step instructions -->
+  <div class="settings-card" id="reminderStepsCard" style="display:none;">
+    <div class="settings-title">📋 How to Set Your Phone Alarm</div>
+    <p style="font-size:13px;color:var(--muted);margin-bottom:14px;line-height:1.6;">Follow these steps on your Android phone to set a daily alarm that reminds you to open ExpiryWatch:</p>
+    <ol class="steps-list" id="reminderStepsList"></ol>
+    <div style="margin-top:16px;padding:12px;background:var(--card);border-radius:10px;border-left:3px solid var(--accent);">
+      <div style="font-size:12px;color:var(--accent);font-weight:700;margin-bottom:4px;">💡 Pro Tip</div>
+      <div style="font-size:12px;color:var(--muted);line-height:1.6;">Label the alarm <strong style="color:var(--text)">"ExpiryWatch Check"</strong> so you know exactly what to do when it rings — open this app!</div>
+    </div>
+  </div>
+
+  <div class="settings-card">
+    <div class="settings-title">📱 What Happens When Alarm Rings</div>
+    <div style="font-size:13px;color:var(--text);line-height:1.8;">
+      1. Your phone alarm rings at your set time 🔔<br/>
+      2. You dismiss the alarm and open <strong style="color:var(--accent)">ExpiryWatch</strong><br/>
+      3. The app instantly shows you the red alert banner with all items expiring within 10 days ⚠️<br/>
+      4. You take action — remove, reorder, or mark items<br/>
+      5. Zero products get missed! ✅
+    </div>
+  </div>
+
+</div>
+
+<!-- ══════ SETTINGS TAB ══════ -->
+<div class="section" id="tab-settings">
+  <div class="settings-card">
+    <div class="settings-title">🏪 Store Information</div>
+    <div class="form-group" style="margin-bottom:12px;">
+      <label>Store Name</label>
+      <input type="text" id="sStoreName" placeholder="e.g. Sasco Nakhlah"/>
+    </div>
+    <div class="form-group" style="margin-bottom:4px;">
+      <label>Store Code</label>
+      <input type="text" id="sStoreCode" placeholder="e.g. 51188"/>
+    </div>
+    <button class="btn btn-primary" onclick="saveSettings()">💾 Save Store Info</button>
+  </div>
+
+  <div class="settings-card">
+    <div class="settings-title">🔔 In-App Notifications</div>
+    <div class="notif-status">
+      <div class="notif-dot" id="notifDot"></div>
+      <span id="notifStatusText">Checking…</span>
+    </div>
+    <button class="btn btn-primary" id="notifBtn" onclick="requestNotifications()">Enable Notifications</button>
+    <p style="font-size:12px;color:var(--muted);margin-top:10px;line-height:1.6;">
+      When enabled, a notification pops up <strong style="color:var(--accent)">every time you open the app</strong> listing all items expiring within 10 days.
+    </p>
+  </div>
+
+  <div class="settings-card" style="border-color:#22c55e;">
+    <div class="settings-title">📲 Install App</div>
+    <p style="font-size:13px;color:var(--muted);margin-bottom:14px;line-height:1.6;">Add ExpiryWatch to your phone's home screen so it opens like a real app — full screen, no browser bar.</p>
+    <button class="btn btn-blue" onclick="triggerInstall()" style="margin-top:0;">📲 Add to Home Screen</button>
+    <button class="btn btn-ghost" onclick="showInstallGuide()" style="margin-top:10px;">📖 Step-by-Step Guide</button>
+  </div>
+
+  <div class="settings-card">
+    <div class="settings-title">🗑️ Data Management</div>
+    <button class="btn btn-danger" onclick="clearAllData()" style="margin-top:0;">Clear All Products</button>
+    <p style="font-size:12px;color:var(--muted);margin-top:10px;">Removes all products. Store info and reminder settings are kept.</p>
+  </div>
+
+  <div style="text-align:center;padding:20px;color:var(--muted);font-size:12px;">
+    ExpiryWatch v2.0 · All data saved locally on this device
+  </div>
+</div>
+
+<!-- PHOTO MODAL -->
+<div class="modal-overlay" id="photoModal">
+  <div class="modal-box">
+    <div class="modal-title">📷 Expiry Photo Evidence</div>
+    <img id="modalPhoto" class="modal-photo" src="" alt=""/>
+    <div id="modalInfo" style="font-size:13px;color:var(--muted);margin-bottom:16px;"></div>
+    <button class="modal-close" onclick="closeModal()">Close</button>
+  </div>
+</div>
+
+<!-- BOTTOM NAV -->
+<div class="bottom-nav">
+  <button class="nav-item active" data-nav="products" onclick="switchTab('products')"><span class="nav-icon">📋</span>Products</button>
+  <button class="nav-item" data-nav="add" onclick="switchTab('add')"><span class="nav-icon">➕</span>Add Item</button>
+  <button class="nav-item" data-nav="reminder" onclick="switchTab('reminder')"><span class="nav-icon">⏰</span>Reminder</button>
+  <button class="nav-item" data-nav="settings" onclick="switchTab('settings')"><span class="nav-icon">⚙️</span>Settings</button>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<!-- INSTALL BANNER -->
+<div class="install-banner" id="installBanner">
+  <div class="install-icon">📲</div>
+  <div class="install-text">
+    <div class="install-title">Install ExpiryWatch</div>
+    <div class="install-sub">Add to Home Screen for app-like experience & faster access</div>
+  </div>
+  <div class="install-actions">
+    <button class="install-btn" id="installBtn" onclick="triggerInstall()">Install</button>
+    <button class="install-dismiss" onclick="dismissInstall()">Not now</button>
+  </div>
+</div>
+
+<!-- MANUAL INSTALL GUIDE (bottom sheet) -->
+<div class="guide-modal" id="guideModal">
+  <div class="guide-sheet">
+    <div class="guide-handle"></div>
+    <button class="guide-close" onclick="closeGuide()">✕ Close</button>
+    <div style="margin-bottom:20px;">
+      <div style="font-family:var(--font-h);font-size:20px;font-weight:700;margin-bottom:6px;">📲 Add to Home Screen</div>
+      <div style="font-size:13px;color:var(--muted);line-height:1.6;">Follow these steps in Chrome on Android to install ExpiryWatch like a real app on your home screen.</div>
+    </div>
+    <div class="guide-step">
+      <div class="guide-step-num">1</div>
+      <div class="guide-step-text">Make sure you are viewing this page in <strong>Google Chrome</strong> browser on your Android phone.</div>
+    </div>
+    <div class="guide-step">
+      <div class="guide-step-num">2</div>
+      <div class="guide-step-text">Tap the <strong>three dots menu ⋮</strong> in the top-right corner of Chrome.</div>
+    </div>
+    <div class="guide-step">
+      <div class="guide-step-num">3</div>
+      <div class="guide-step-text">Scroll down and tap <span class="arrow-indicator">Add to Home screen</span> from the menu.</div>
+    </div>
+    <div class="guide-step">
+      <div class="guide-step-num">4</div>
+      <div class="guide-step-text">A popup appears — tap <strong>Add</strong> to confirm. ExpiryWatch will appear on your home screen with its 📦 icon.</div>
+    </div>
+    <div class="guide-step">
+      <div class="guide-step-num">5</div>
+      <div class="guide-step-text">Tap the <strong>ExpiryWatch icon</strong> on your home screen — it opens like a real app, full screen, no browser address bar!</div>
+    </div>
+    <div style="margin-top:18px;padding:14px;background:var(--card);border-radius:12px;border-left:3px solid var(--accent);">
+      <div style="font-size:12px;color:var(--accent);font-weight:700;margin-bottom:4px;">⚠️ Don't see "Add to Home screen"?</div>
+      <div style="font-size:12px;color:var(--muted);line-height:1.7;">
+        • Make sure you're using <strong style="color:var(--text)">Chrome</strong>, not Samsung Browser or Firefox<br/>
+        • The file must be on a <strong style="color:var(--text)">hosted URL</strong> (not opened from Files app)<br/>
+        • Try uploading to <strong style="color:var(--accent)">tiiny.host</strong> for free hosting in 2 minutes
+      </div>
+    </div>
+    <button class="btn btn-primary" onclick="closeGuide()" style="margin-top:20px;">Got it ✓</button>
+  </div>
+</div>
+
+<script>
+// ── STORAGE ──
+const STORAGE_PRODUCTS = 'expirywatch_products';
+const STORAGE_SETTINGS  = 'expirywatch_settings';
+const STORAGE_REMINDER  = 'expirywatch_reminder';
+
+function loadProducts(){ try{return JSON.parse(localStorage.getItem(STORAGE_PRODUCTS))||[];}catch{return[];} }
+function saveProducts(a){ localStorage.setItem(STORAGE_PRODUCTS,JSON.stringify(a)); }
+function loadSettings(){ try{return JSON.parse(localStorage.getItem(STORAGE_SETTINGS))||{};}catch{return{};} }
+function saveSettingsData(o){ localStorage.setItem(STORAGE_SETTINGS,JSON.stringify(o)); }
+function loadReminder(){ try{return JSON.parse(localStorage.getItem(STORAGE_REMINDER))||{};}catch{return{};} }
+function saveReminder(o){ localStorage.setItem(STORAGE_REMINDER,JSON.stringify(o)); }
+
+// ── HELPERS ──
+function daysUntilExpiry(d){ const t=new Date();t.setHours(0,0,0,0);const e=new Date(d);e.setHours(0,0,0,0);return Math.floor((e-t)/86400000); }
+function getStatus(d){ return d<0?'expired':d<=10?'warning':'safe'; }
+function statusBadge(d){
+  if(d<0) return '<span class="status-badge badge-expired">EXPIRED</span>';
+  if(d<=10) return `<span class="status-badge badge-warning">${d}d left</span>`;
+  return `<span class="status-badge badge-safe">${d}d left</span>`;
+}
+function formatDate(s){ if(!s)return'—';return new Date(s).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}); }
+function escHtml(s){ return(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+function showToast(msg,isError=false){
+  const t=document.getElementById('toast');
+  t.textContent=msg;t.className='toast show'+(isError?' error':'');
+  setTimeout(()=>t.className='toast',2800);
+}
+
+// ── TABS ──
+let currentFilter='all';
+function switchTab(tab){
+  document.querySelectorAll('.section').forEach(s=>s.classList.remove('active'));
+  document.getElementById('tab-'+tab).classList.add('active');
+  document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b=>{
+    if(b.textContent.toLowerCase().includes(tab==='products'?'product':tab==='add'?'add':tab==='reminder'?'remind':'setting'))
+      b.classList.add('active');
+  });
+  document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.nav===tab));
+  if(tab==='settings') loadSettingsUI();
+  if(tab==='reminder') loadReminderUI();
+}
+
+function setFilter(el,f){
+  currentFilter=f;
+  document.querySelectorAll('.filter-chip').forEach(c=>c.classList.remove('active'));
+  el.classList.add('active');
+  renderProducts();
+}
+
+// ── RENDER ──
+function renderProducts(){
+  const products=loadProducts();
+  const search=(document.getElementById('searchInput').value||'').toLowerCase();
+  const list=document.getElementById('productList');
+  let filtered=products.filter(p=>{
+    const d=daysUntilExpiry(p.expiry);const s=getStatus(d);
+    const ms=!search||p.name.toLowerCase().includes(search)||(p.sku||'').toLowerCase().includes(search);
+    const mf=currentFilter==='all'?true:currentFilter==='expired'?s==='expired':currentFilter==='warning'?s==='warning':s==='safe';
+    return ms&&mf;
+  });
+  filtered.sort((a,b)=>daysUntilExpiry(a.expiry)-daysUntilExpiry(b.expiry));
+  if(!filtered.length){
+    list.innerHTML=`<div class="empty-state"><div class="empty-icon">${search?'🔍':'📦'}</div><div class="empty-title">${search?'No results':'No products here'}</div><div class="empty-sub">${search?'Try a different term':'Add your first product'}</div></div>`;
+    updateStats(products);updateAlertBanner(products);return;
+  }
+  list.innerHTML=filtered.map(p=>{
+    const d=daysUntilExpiry(p.expiry);const s=getStatus(d);
+    const css=s==='expired'?'expired':s==='warning'?'warning-10':'safe';
+    return`<div class="product-card ${css}">
+      <div class="product-card-header"><div class="product-name">${escHtml(p.name)}</div>${statusBadge(d)}</div>
+      <div class="product-card-body">
+        <div class="product-meta">
+          <div class="meta-item"><div class="meta-key">Qty</div><div class="meta-val">${p.qty}</div></div>
+          <div class="meta-item"><div class="meta-key">Expiry</div><div class="meta-val">${formatDate(p.expiry)}</div></div>
+          <div class="meta-item"><div class="meta-key">SKU</div><div class="meta-val">${p.sku||'—'}</div></div>
+        </div>
+        ${p.notes?`<div style="font-size:12px;color:var(--muted);">📍 ${escHtml(p.notes)}</div>`:''}
+      </div>
+      <div class="product-card-footer">
+        <span style="font-size:11px;color:var(--muted);">Added ${formatDate(p.addedAt)}</span>
+        <div style="display:flex;gap:8px;align-items:center;">
+          ${p.photo?`<button class="view-photo-btn" onclick="viewPhoto('${p.id}')">📷 Photo</button>`:'<span style="font-size:11px;color:var(--muted);">No photo</span>'}
+          <button class="delete-btn" onclick="deleteProduct('${p.id}')">🗑</button>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+  updateStats(products);updateAlertBanner(products);
+}
+
+function updateStats(products){
+  let e=0,w=0,s=0;
+  products.forEach(p=>{const d=daysUntilExpiry(p.expiry);if(d<0)e++;else if(d<=10)w++;else s++;});
+  document.getElementById('statExpired').textContent=e;
+  document.getElementById('statWarning').textContent=w;
+  document.getElementById('statSafe').textContent=s;
+}
+
+function updateAlertBanner(products){
+  const banner=document.getElementById('alertBanner');
+  const list=document.getElementById('alertList');
+  const alerts=products.filter(p=>daysUntilExpiry(p.expiry)<=10);
+  if(!alerts.length){banner.classList.remove('show');return;}
+  banner.classList.add('show');
+  list.innerHTML=alerts.sort((a,b)=>daysUntilExpiry(a.expiry)-daysUntilExpiry(b.expiry))
+    .map(p=>{const d=daysUntilExpiry(p.expiry);return`<li><strong>${escHtml(p.name)}</strong> (Qty:${p.qty}) — ${d<0?'EXPIRED':`expires in ${d} day${d===1?'':'s'}`}</li>`;}).join('');
+}
+
+// ── ADD PRODUCT ──
+let pendingPhotoData=null;
+function previewPhoto(input){
+  if(!input.files||!input.files[0])return;
+  const r=new FileReader();
+  r.onload=e=>{pendingPhotoData=e.target.result;document.getElementById('photoImg').src=pendingPhotoData;document.getElementById('photoPreview').style.display='block';};
+  r.readAsDataURL(input.files[0]);
+}
+function addProduct(){
+  const name=document.getElementById('fName').value.trim();
+  const qty=document.getElementById('fQty').value.trim();
+  const expiry=document.getElementById('fExpiry').value;
+  const sku=document.getElementById('fSku').value.trim();
+  const notes=document.getElementById('fNotes').value.trim();
+  if(!name){showToast('⚠️ Product name required',true);return;}
+  if(!qty||qty<1){showToast('⚠️ Qty must be at least 1',true);return;}
+  if(!expiry){showToast('⚠️ Expiry date required',true);return;}
+  const p={id:'p_'+Date.now(),name,qty:parseInt(qty),expiry,sku,notes,photo:pendingPhotoData||null,addedAt:new Date().toISOString().split('T')[0]};
+  const products=loadProducts();products.push(p);saveProducts(products);
+  ['fName','fQty','fExpiry','fSku','fNotes','fPhoto'].forEach(id=>document.getElementById(id).value='');
+  document.getElementById('photoPreview').style.display='none';pendingPhotoData=null;
+  showToast('✅ Product saved!');
+  setTimeout(()=>{switchTab('products');renderProducts();fireNotificationsIfGranted();},400);
+}
+
+function deleteProduct(id){
+  if(!confirm('Delete this product?'))return;
+  saveProducts(loadProducts().filter(p=>p.id!==id));
+  renderProducts();showToast('🗑️ Deleted');
+}
+
+function viewPhoto(id){
+  const p=loadProducts().find(x=>x.id===id);if(!p||!p.photo)return;
+  document.getElementById('modalPhoto').src=p.photo;
+  document.getElementById('modalInfo').innerHTML=`<strong>${escHtml(p.name)}</strong> · Qty: ${p.qty} · Expiry: ${formatDate(p.expiry)}`;
+  document.getElementById('photoModal').classList.add('show');
+}
+function closeModal(){document.getElementById('photoModal').classList.remove('show');}
+document.getElementById('photoModal').addEventListener('click',function(e){if(e.target===this)closeModal();});
+
+// ── SETTINGS ──
+function loadSettingsUI(){
+  const s=loadSettings();
+  document.getElementById('sStoreName').value=s.storeName||'';
+  document.getElementById('sStoreCode').value=s.storeCode||'';
+  updateNotifStatus();
+}
+function saveSettings(){
+  const storeName=document.getElementById('sStoreName').value.trim();
+  const storeCode=document.getElementById('sStoreCode').value.trim();
+  saveSettingsData({storeName,storeCode});
+  document.getElementById('headerStoreName').textContent=storeName||'Set Store ▸';
+  document.getElementById('headerStoreCode').textContent=storeCode?`#${storeCode}`:'';
+  showToast('💾 Store info saved!');
+}
+function applySettingsToHeader(){
+  const s=loadSettings();
+  document.getElementById('headerStoreName').textContent=s.storeName||'Set Store ▸';
+  document.getElementById('headerStoreCode').textContent=s.storeCode?`#${s.storeCode}`:'';
+}
+function clearAllData(){
+  if(!confirm('Clear ALL products?'))return;
+  saveProducts([]);renderProducts();showToast('🗑️ All cleared');
+}
+
+// ── NOTIFICATIONS ──
+function updateNotifStatus(){
+  const dot=document.getElementById('notifDot');
+  const text=document.getElementById('notifStatusText');
+  const btn=document.getElementById('notifBtn');
+  if(!('Notification' in window)){dot.className='notif-dot dot-red';text.textContent='Not supported in this browser';btn.disabled=true;btn.style.opacity='.5';return;}
+  const perm=Notification.permission;
+  if(perm==='granted'){dot.className='notif-dot dot-green';text.textContent='Enabled — fires every time you open the app';btn.textContent='✅ Active';btn.disabled=true;btn.style.opacity='.6';}
+  else if(perm==='denied'){dot.className='notif-dot dot-red';text.textContent='Blocked — allow in browser settings';btn.disabled=true;btn.style.opacity='.5';}
+  else{dot.className='notif-dot dot-yellow';text.textContent='Not yet enabled';btn.textContent='🔔 Enable Notifications';btn.disabled=false;btn.style.opacity='1';}
+}
+async function requestNotifications(){
+  if(!('Notification' in window)){showToast('Not supported',true);return;}
+  const perm=await Notification.requestPermission();
+  updateNotifStatus();
+  if(perm==='granted'){showToast('🔔 Notifications enabled!');fireNotificationsIfGranted();}
+  else showToast('Permission denied',true);
+}
+function fireNotificationsIfGranted(){
+  if(!('Notification' in window)||Notification.permission!=='granted')return;
+  const products=loadProducts();const s=loadSettings();const store=s.storeName||'Your Store';
+  products.filter(p=>daysUntilExpiry(p.expiry)<=10).forEach(p=>{
+    const d=daysUntilExpiry(p.expiry);
+    new Notification(`⚠️ ExpiryWatch — ${store}`,{
+      body:d<0?`${p.name} has EXPIRED! Qty: ${p.qty}`:`${p.name} expires in ${d} day${d===1?'':'s'}! Qty: ${p.qty}`,
+      icon:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="%23f59e0b"/><text y="22" x="5" font-size="20">📦</text></svg>'
+    });
+  });
+}
+
+// ── REMINDER ──
+function updateTimeDisplay(){
+  const val=document.getElementById('reminderTimeInput').value||'09:00';
+  const [h,m]=val.split(':');
+  const hr=parseInt(h);const ampm=hr>=12?'PM':'AM';const h12=hr%12||12;
+  document.getElementById('reminderTimeDisplay').textContent=`${String(h12).padStart(2,'0')}:${m} ${ampm}`;
+}
+
+function loadReminderUI(){
+  const r=loadReminder();
+  if(r.time){
+    document.getElementById('reminderTimeInput').value=r.time;
+    updateTimeDisplay();
+  }
+  renderAlarmActiveCard();
+  renderSteps();
+}
+
+function renderAlarmActiveCard(){
+  const r=loadReminder();
+  const card=document.getElementById('alarmActiveCard');
+  if(r.active&&r.time){
+    const [h,m]=r.time.split(':');const hr=parseInt(h);const ampm=hr>=12?'PM':'AM';const h12=hr%12||12;
+    document.getElementById('alarmActiveTime').textContent=`Every day at ${String(h12).padStart(2,'0')}:${m} ${ampm}`;
+    card.style.display='flex';
+  } else {
+    card.style.display='none';
+  }
+}
+
+function setReminder(){
+  const time=document.getElementById('reminderTimeInput').value||'09:00';
+  saveReminder({active:true,time,setAt:new Date().toISOString()});
+  renderAlarmActiveCard();
+  renderSteps();
+  document.getElementById('reminderStepsCard').style.display='block';
+  showToast('⏰ Reminder set! Follow the steps below');
+}
+
+function cancelReminder(){
+  saveReminder({active:false});
+  document.getElementById('alarmActiveCard').style.display='none';
+  showToast('Reminder cancelled');
+}
+
+function renderSteps(){
+  const r=loadReminder();
+  const time=r.time||'09:00';
+  const [h,m]=time.split(':');const hr=parseInt(h);const ampm=hr>=12?'PM':'AM';const h12=hr%12||12;
+  const timeStr=`${String(h12).padStart(2,'0')}:${m} ${ampm}`;
+  const card=document.getElementById('reminderStepsCard');
+  const stepsList=document.getElementById('reminderStepsList');
+  card.style.display='block';
+  stepsList.innerHTML=`
+    <li>On your Android phone, open the <strong>Clock app</strong> (the default alarm app)</li>
+    <li>Tap the <strong>Alarm tab</strong> at the bottom, then tap the <strong>+ (plus)</strong> button to add a new alarm</li>
+    <li>Set the time to <strong>${timeStr}</strong></li>
+    <li>Tap <strong>Repeat</strong> and select <strong>Every day</strong> (Mon, Tue, Wed, Thu, Fri, Sat, Sun)</li>
+    <li>Tap <strong>Label / Name</strong> and type: <strong>"ExpiryWatch Check"</strong></li>
+    <li>Tap <strong>Save</strong> — your daily reminder is now active!</li>
+    <li>When the alarm rings each day at <strong>${timeStr}</strong>, dismiss it and open <strong>ExpiryWatch</strong> to see all expiry alerts instantly</li>
+  `;
+}
+
+// ── PWA INSTALL PROMPT ──
+let deferredInstallPrompt = null;
+let installDismissed = localStorage.getItem('installDismissed') === 'true';
+
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  if (!installDismissed && !isRunningStandalone()) {
+    setTimeout(() => showInstallBanner(), 2000);
+  }
+});
+
+window.addEventListener('appinstalled', () => {
+  document.getElementById('installBanner').classList.remove('show');
+  showToast('✅ ExpiryWatch installed on Home Screen!');
+  deferredInstallPrompt = null;
+});
+
+function isRunningStandalone(){
+  return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+
+function showInstallBanner(){
+  if (isRunningStandalone()) return;
+  document.getElementById('installBanner').classList.add('show');
+}
+
+async function triggerInstall(){
+  if (deferredInstallPrompt) {
+    deferredInstallPrompt.prompt();
+    const { outcome } = await deferredInstallPrompt.userChoice;
+    if (outcome === 'accepted') {
+      showToast('✅ Installing ExpiryWatch…');
+    }
+    deferredInstallPrompt = null;
+    document.getElementById('installBanner').classList.remove('show');
+  } else {
+    // No native prompt available — show manual guide
+    document.getElementById('installBanner').classList.remove('show');
+    document.getElementById('guideModal').classList.add('show');
+  }
+}
+
+function dismissInstall(){
+  document.getElementById('installBanner').classList.remove('show');
+  localStorage.setItem('installDismissed', 'true');
+  installDismissed = true;
+}
+
+function closeGuide(){
+  document.getElementById('guideModal').classList.remove('show');
+}
+document.getElementById('guideModal').addEventListener('click', function(e){
+  if (e.target === this) closeGuide();
+});
+
+// Show install guide button in settings
+function showInstallGuide(){
+  document.getElementById('guideModal').classList.add('show');
+}
+
+// ── INIT ──
+function init(){
+  applySettingsToHeader();
+  renderProducts();
+  updateTimeDisplay();
+  if(typeof Notification!=='undefined'&&Notification.permission==='granted'){
+    fireNotificationsIfGranted();
+  }
+  // If already installed as standalone, hide any install UI
+  if (!isRunningStandalone() && !installDismissed) {
+    // Will show banner if beforeinstallprompt fires
+    // For manual trigger fallback, add button in settings
+  }
+}
+init();
+</script>
+</body>
+</html>
